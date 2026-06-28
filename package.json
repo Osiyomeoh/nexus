@@ -1,0 +1,31 @@
+{
+  "name": "agent-reputation-oracle",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start",
+    "provider": "ts-node --project tsconfig.node.json src/provider.ts",
+    "requester:trader": "ts-node --project tsconfig.node.json src/requesters/trader-agent.ts",
+    "requester:content": "ts-node --project tsconfig.node.json src/requesters/content-agent.ts",
+    "requester:yield": "ts-node --project tsconfig.node.json src/requesters/yield-agent.ts",
+    "demo": "concurrently \"npm run provider\" \"sleep 5 && npm run requester:trader\" \"sleep 10 && npm run requester:content\" \"sleep 15 && npm run requester:yield\""
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^0.55.0",
+    "@croo-network/sdk": "latest",
+    "next": "^15.0.0",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0",
+    "lucide-react": "^0.468.0"
+  },
+  "devDependencies": {
+    "@types/node": "^20",
+    "@types/react": "^19",
+    "@types/react-dom": "^19",
+    "concurrently": "^9.0.0",
+    "ts-node": "^10.9.2",
+    "typescript": "^5"
+  }
+}
