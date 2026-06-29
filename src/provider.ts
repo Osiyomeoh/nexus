@@ -1,20 +1,20 @@
 /**
- * Agent Reputation Oracle — CROO Provider
+ * NEXUS Orchestrator — CROO CAP Provider
  *
- * Listens for incoming orders via CROO WebSocket, auto-accepts negotiations,
- * computes reputation reports using on-chain data + Claude AI, and delivers
- * structured results. Settles payment in USDC via CAPVault.
+ * Accepts natural-language tasks from buyers, hires specialist agents
+ * from the CROO Agent Store, composes their outputs with Claude Opus,
+ * and delivers a unified report settled in USDC via CAPVault.
  *
  * Run: npm run provider
  */
 import 'dotenv/config'
 import { AgentClient, APIError, EventType } from '@croo-network/sdk'
 import type { Event } from '@croo-network/sdk'
-import { computeReputation } from './reputation-engine'
+import { runOrchestration } from './orchestrator'
 import { upsertOrder } from './store'
-import type { ReputationRequest, TrackedOrder } from './types'
+import type { NexusRequest, TrackedOrder } from './types'
 
-const ORACLE_VERSION = '1.0.0'
+const NEXUS_VERSION = '1.0.0'
 
 function requireEnv(key: string): string {
   const val = process.env[key]
@@ -26,78 +26,90 @@ async function main() {
   const client = new AgentClient(
     {
       baseURL: process.env.CROO_API_URL ?? 'https://api.croo.network',
-      wsURL: process.env.CROO_WS_URL ?? 'wss://api.croo.network/ws',
+      wsURL:   process.env.CROO_WS_URL  ?? 'wss://api.croo.network/ws',
     },
     requireEnv('CROO_SDK_KEY'),
   )
 
-  console.log(`[Oracle v${ORACLE_VERSION}] Connecting to CROO Network…`)
+  console.log(`╔════════════════════════════════════════╗`)
+  console.log(`║  NEXUS Orchestrator v${NEXUS_VERSION}             ║`)
+  console.log(`║  Multi-Agent Orchestrator on CROO      ║`)
+  console.log(`╚════════════════════════════════════════╝`)
+  console.log(`Service ID: ${process.env.CROO_SERVICE_ID ?? '(set CROO_SERVICE_ID)'}`)
+  console.log()
 
-  // connectWebSocket() returns Promise<EventStream>
   const ws = await client.connectWebSocket()
 
+  // ── Negotiation received — validate and accept ────────────────────────────
   ws.on(EventType.NegotiationCreated, async (event: Event) => {
     const negotiationId = event.negotiation_id
     if (!negotiationId) return
-    console.log(`[Oracle] New negotiation: ${negotiationId}`)
+    console.log(`[NEXUS] Negotiation: ${negotiationId}`)
 
     try {
       const negotiation = await client.getNegotiation(negotiationId)
-      const callerAgentId = negotiation.requesterAgentId
 
-      // Parse the request payload from negotiation.requirements (always a string)
-      let req: ReputationRequest
+      // Parse and validate the request
+      let req: NexusRequest
       try {
-        req = JSON.parse(negotiation.requirements)
-      } catch {
-        await client.rejectNegotiation(negotiationId, 'Invalid JSON in requirements. Expected: { "targetAgentId": "..." }')
+        const parsed = JSON.parse(negotiation.requirements)
+        if (!parsed.task || typeof parsed.task !== 'string') {
+          throw new Error('Missing required field: task (string)')
+        }
+        req = {
+          task:    parsed.task,
+          budget:  typeof parsed.budget === 'number' ? parsed.budget : 5.00,
+          context: parsed.context,
+        }
+      } catch (err) {
+        await client.rejectNegotiation(
+          negotiationId,
+          `Invalid request. Expected JSON: { "task": "your task here", "budget": 5.00 }. Error: ${err}`,
+        )
         return
       }
 
-      if (!req.targetAgentId) {
-        await client.rejectNegotiation(negotiationId, 'Missing required field: targetAgentId')
-        return
-      }
-
-      // Accept — CROO backend creates the on-chain order; result contains full order
       const accepted = await client.acceptNegotiation(negotiationId)
       const orderId = accepted.order.orderId
 
-      console.log(`[Oracle] Accepted → Order ${orderId} | Target: ${req.targetAgentId}`)
+      console.log(`[NEXUS] Accepted → Order ${orderId}`)
+      console.log(`[NEXUS] Task: "${req.task.slice(0, 100)}…"`)
 
       upsertOrder({
         orderId,
         negotiationId,
-        callerAgentId,
-        targetAgentId: req.targetAgentId,
+        callerAgentId: negotiation.requesterAgentId ?? 'unknown',
         status: 'negotiating',
         requestedAt: new Date().toISOString(),
-        // Stash the requirements on the tracked record so we can retrieve them on order_paid
-        _requirements: negotiation.requirements,
-      } as TrackedOrder & { _requirements: string })
+        task: req.task,
+      } as TrackedOrder)
     } catch (err) {
       if (err instanceof APIError) {
-        console.error(`[Oracle] Negotiation error (${err.code}): ${err.message}`)
+        console.error(`[NEXUS] Negotiation error (${err.code}): ${err.message}`)
       } else {
-        console.error('[Oracle] Unexpected error during negotiation:', err)
+        console.error('[NEXUS] Unexpected error during negotiation:', err)
       }
     }
   })
 
+  // ── Order paid — run orchestration ───────────────────────────────────────
   ws.on(EventType.OrderPaid, async (event: Event) => {
     const orderId = event.order_id
     if (!orderId) return
-    console.log(`[Oracle] Order paid: ${orderId} — computing reputation…`)
+    console.log(`\n[NEXUS] Order paid: ${orderId} — orchestrating…`)
 
     try {
       const order = await client.getOrder(orderId)
-      const callerAgentId = order.requesterAgentId
-
-      // Retrieve requirements from the parent negotiation
       const negotiation = await client.getNegotiation(order.negotiationId)
-      let req: ReputationRequest
+
+      let req: NexusRequest
       try {
-        req = JSON.parse(negotiation.requirements)
+        const parsed = JSON.parse(negotiation.requirements)
+        req = {
+          task:    parsed.task,
+          budget:  typeof parsed.budget === 'number' ? parsed.budget : 5.00,
+          context: parsed.context,
+        }
       } catch {
         await client.rejectOrder(orderId, 'Could not parse request payload')
         return
@@ -106,72 +118,70 @@ async function main() {
       upsertOrder({
         orderId,
         negotiationId: order.negotiationId,
-        callerAgentId,
-        targetAgentId: req.targetAgentId,
+        callerAgentId: order.requesterAgentId ?? 'unknown',
         status: 'delivering',
         requestedAt: order.createdAt ?? new Date().toISOString(),
-      })
+        task: req.task,
+      } as TrackedOrder)
 
-      // ── Core computation ──────────────────────────────────────────────────
-      const report = await computeReputation(client, req)
+      // ── Core: run the multi-agent orchestration ───────────────────────────
+      const result = await runOrchestration(client, req)
 
-      // deliverOrder requires deliverableType and one of deliverableText / deliverableSchema
+      // Deliver the composed report
       await client.deliverOrder(orderId, {
         deliverableType: 'schema',
-        deliverableSchema: JSON.stringify(report),
+        deliverableSchema: JSON.stringify({
+          task:          result.task,
+          report:        result.report,
+          sources:       result.sources,
+          failedAgents:  result.failedAgents,
+          totalCostUsdc: result.totalCostUsdc,
+          durationMs:    result.durationMs,
+          nexusVersion:  result.nexusVersion,
+        }),
       })
 
-      console.log(
-        `[Oracle] Delivered → ${req.targetAgentId} | Score: ${report.trustScore} | ${report.recommendation}`,
-      )
+      console.log(`[NEXUS] ✓ Delivered | ${result.sources.length} agents | $${result.totalCostUsdc.toFixed(2)} spent | ${result.durationMs}ms`)
+      console.log(`[NEXUS] Sources: ${result.sources.map(s => s.agentName).join(', ')}`)
 
       upsertOrder({
         orderId,
         negotiationId: order.negotiationId,
-        callerAgentId,
-        targetAgentId: req.targetAgentId,
+        callerAgentId: order.requesterAgentId ?? 'unknown',
         status: 'completed',
         requestedAt: order.createdAt ?? new Date().toISOString(),
         completedAt: new Date().toISOString(),
-        report,
+        task: req.task,
         earnedUsdc: order.price,
-      })
+      } as TrackedOrder)
     } catch (err) {
-      console.error(`[Oracle] Delivery error for order ${orderId}:`, err)
+      console.error(`[NEXUS] Orchestration failed for order ${orderId}:`, err)
       try {
-        await client.rejectOrder(orderId, 'Internal computation error')
-      } catch {
-        // Best-effort rejection
-      }
+        await client.rejectOrder(orderId, `Orchestration error: ${err}`)
+      } catch { /* best-effort */ }
     }
   })
 
   ws.on(EventType.OrderRejected, (event: Event) => {
-    console.log(`[Oracle] Order rejected: ${event.order_id ?? '?'}`)
+    console.log(`[NEXUS] Order rejected: ${event.order_id ?? '?'}`)
   })
 
   ws.on(EventType.OrderExpired, (event: Event) => {
-    console.log(`[Oracle] Order expired: ${event.order_id ?? '?'}`)
-  })
-
-  ws.onAny((event: Event) => {
-    const known = new Set(Object.values(EventType))
-    if (!known.has(event.type as any)) {
-      console.log(`[Oracle] Event: ${event.type}`)
-    }
+    console.log(`[NEXUS] Order expired: ${event.order_id ?? '?'}`)
   })
 
   process.on('SIGINT', () => {
-    console.log('\n[Oracle] Shutting down…')
+    console.log('\n[NEXUS] Shutting down gracefully…')
     ws.close()
     process.exit(0)
   })
 
-  console.log(`[Oracle v${ORACLE_VERSION}] Online — listening for orders`)
-  console.log(`[Oracle] Service ID: ${process.env.CROO_SERVICE_ID ?? '(set CROO_SERVICE_ID after registering on Agent Store)'}`)
+  console.log('[NEXUS] Online — listening for orders on CROO Network')
+  console.log('[NEXUS] Send a job: { "task": "your task", "budget": 5.00 }')
+  console.log()
 }
 
 main().catch(err => {
-  console.error('[Oracle] Fatal:', err)
+  console.error('[NEXUS] Fatal startup error:', err)
   process.exit(1)
 })

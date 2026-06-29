@@ -5,3 +5,4 @@ dist/
 .env
 .orders.json
 *.tsbuildinfo
+.DS_Store

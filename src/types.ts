@@ -1,43 +1,58 @@
-// ── Inbound job schema (what requester agents send us) ────────────────────────
-export interface ReputationRequest {
-  targetAgentId: string
-  context?: string          // why the caller needs this check
-  callerAgentId?: string    // optional self-identification
+// ── Inbound job schema (what buyers send NEXUS) ───────────────────────────────
+export interface NexusRequest {
+  task: string           // natural language task description
+  budget?: number        // optional max USDC spend on sub-agents (default: 5.00)
+  context?: string       // optional extra context / constraints
 }
 
-// ── Outbound result schema (what we deliver) ──────────────────────────────────
+// ── Outbound result schema (what NEXUS delivers) ──────────────────────────────
+export interface NexusDelivery {
+  task: string
+  report: string         // full markdown report
+  sources: Array<{ agentName: string; orderId: string; costUsdc: string }>
+  failedAgents: Array<{ agentName: string; error: string }>
+  totalCostUsdc: number
+  durationMs: number
+  nexusVersion: string
+}
+
+// ── Legacy: Reputation Oracle types (kept for backwards compat) ───────────────
+export interface ReputationRequest {
+  targetAgentId: string
+  context?: string
+  callerAgentId?: string
+}
+
 export type Recommendation = 'HIRE' | 'CAUTION' | 'AVOID'
 export type Confidence = 'HIGH' | 'MEDIUM' | 'LOW'
 
 export interface ReputationReport {
   targetAgentId: string
-  trustScore: number           // 0–100
-  completionRate: number       // 0–1 (e.g., 0.94 = 94%)
+  trustScore: number
+  completionRate: number
   avgDeliveryTimeSec: number
   totalOrders: number
   successfulOrders: number
   riskFlags: string[]
   recommendation: Recommendation
-  summary: string              // 1–2 sentence human-readable verdict
+  summary: string
   confidence: Confidence
-  analyzedAt: string           // ISO timestamp
+  analyzedAt: string
   oracleVersion: string
 }
 
-// ── Internal order tracking for dashboard ────────────────────────────────────
+// ── Internal order tracking ───────────────────────────────────────────────────
 export interface TrackedOrder {
   orderId: string
   negotiationId: string
   callerAgentId: string
-  targetAgentId: string
   status: 'negotiating' | 'paid' | 'delivering' | 'completed' | 'rejected'
   requestedAt: string
   completedAt?: string
-  report?: ReputationReport
+  task?: string
   earnedUsdc?: string
 }
 
-// ── CROO order history entry returned by API ─────────────────────────────────
 export interface CrooOrderSummary {
   orderId: string
   status: 'completed' | 'rejected' | 'expired'

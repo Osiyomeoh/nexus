@@ -7,6 +7,7 @@
     "build": "next build",
     "start": "next start",
     "provider": "ts-node --project tsconfig.node.json src/provider.ts",
+    "typecheck": "tsc --project tsconfig.node.json --noEmit",
     "requester:trader": "ts-node --project tsconfig.node.json src/requesters/trader-agent.ts",
     "requester:content": "ts-node --project tsconfig.node.json src/requesters/content-agent.ts",
     "requester:yield": "ts-node --project tsconfig.node.json src/requesters/yield-agent.ts",
@@ -15,8 +16,10 @@
   "dependencies": {
     "@anthropic-ai/sdk": "^0.55.0",
     "@croo-network/sdk": "latest",
+    "dotenv": "^17.4.2",
     "lucide-react": "^0.468.0",
     "next": "^15.0.0",
+    "openai": "^6.45.0",
     "react": "^19.0.0",
     "react-dom": "^19.0.0"
   },
